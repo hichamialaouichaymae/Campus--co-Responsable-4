@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin - ENSA Signalements Statistiques</title>
+    <link rel="icon" type="image/png" href="/logo.png">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #f8f9fa; }
+        .navbar { background-color: #1b5e20; border-bottom: 3px solid #ffc107; }
+        .card { border: none; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .table thead { background-color: #2e7d32; color: white; }
+        .badge-lieu { background-color: #e8f5e9; color: #2e7d32; border: 1px solid #2e7d32; }
+        .stat-card { border-left: 4px solid #2e7d32; }
+    </style>
+</head>
+<body>
+<nav class="navbar navbar-dark p-3 mb-4">
+    <div class="container d-flex justify-content-between">
+        <span class="navbar-brand fw-bold"><i class="bi bi-speedometer2"></i> Dashboard Administration</span>
+        <button class="btn btn-sm btn-outline-light" onclick="chargerSignalements()">
+            <i class="bi bi-arrow-clockwise"></i> Actualiser
+        </button>
+    </div>
+    <form action="/logout" method="POST" class="d-inline">
+        <button type="submit" class="btn btn-sm btn-danger">
+            <i class="bi bi-box-arrow-right"></i> Déconnexion
+        </button>
+    </form>
+</nav>
+
+<div class="container">
+    <div class="row mb-4">
+        <div class="col-md-4">
+            <div class="card p-3 stat-card">
+                <h6 class="text-muted small">Nouveaux</h6>
+                <h3 id="statNouveau" class="text-warning fw-bold">0</h3>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card p-3 stat-card" style="border-left-color: #0dcaf0;">
+                <h6 class="text-muted small">En cours</h6>
+                <h3 id="statEncours" class="text-info fw-bold">0</h3>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card p-3 stat-card" style="border-left-color: #198754;">
+                <h6 class="text-muted small">Terminés</h6>
+                <h3 id="statTermine" class="text-success fw-bold">0</h3>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mb-4">
+        <div class="col-md-6">
+            <div class="card p-4">
+                <h6 class="fw-bold mb-3">Répartition par Type</h6>
+                <canvas id="typeChart"></canvas>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card p-4">
+                <h6 class="fw-bold mb-3">État d'Avancement</h6>
+                <canvas id="statusChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div class="card p-4 mb-5">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h4 class="m-0 text-success">Liste des Signalements</h4>
+            <span id="compteur" class="badge bg-success fs-6">0 signalements</span>
+        </div>
+        <div class="mb-3 text-end">
+            <button class="btn btn-success" onclick="exporterEnCSV()">
+                <i class="bi bi-file-earmark-excel"></i> Exporter en Excel (CSV)
+            </button>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                <tr>
+                    <th>Date</th>
+                    <th>Étudiant</th>
+                    <th>Localisation</th>
+                    <th>Type</th>
+                    <th>Statut</th>
+                    <th class="text-center">Action</th>
+                </tr>
+                </thead>
+                <tbody id="signalementsTable">
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    const API_URL = 'http://localhost:8080/api/signalements';
+    let typeChart, statusChart;
+
+    async function chargerSignalements() {
+        try {
+            const response = await fetch(API_URL);
+            const signalements = await response.json();
+
+            // 1. Calcul des statistiques
+            calculerStats(signalements);
+
+            // 2. Remplissage du tableau
+            remplirTableau(signalements);
+
+        } catch (error) {
+            console.error("Erreur:", error);
+            document.getElementById('signalementsTable').innerHTML = '<tr><td colspan="6" class="text-center text-danger">Erreur de connexion au serveur</td></tr>';
+        }
+    }
+
+    function remplirTableau(signalements) {
+        signalements.sort((a, b) => new Date(b.date) - new Date(a.date));
+        const tbody = document.getElementById('signalementsTable');
+        document.getElementById('compteur').innerText = `${signalements.length} signalements`;
+        tbody.innerHTML = '';
+
+        signalements.forEach(sig => {
+            const dateFormatee = sig.date ? new Date(sig.date).toLocaleString('fr-FR') : "N/A";
+            const nomEtudiant = sig.etudiant ? (sig.etudiant.nomComplet || sig.etudiant.nom || "Inconnu") : "Inconnu";
+            const apogee = sig.etudiant ? sig.etudiant.numApogee : "N/A";
+            const nomLieu = sig.lieu ? sig.lieu.nom : "Lieu inconnu";
+            const Type = sig.typeProbleme || "NON PRÉCISÉ";
+            const statutActuel = sig.statut || "NOUVEAU";
+
+            tbody.innerHTML += `
+                <tr>
+                    <td class="small text-muted">${dateFormatee}</td>
+                    <td>
+                        <div class="fw-bold">${nomEtudiant}</div>
+                        <div class="small text-secondary">Apogée: ${apogee}</div>
+                    </td>
+                    <td><span class="badge badge-lieu">${nomLieu}</span></td>
+                    <td><span class="text-success fw-bold small text-uppercase">${Type}</span></td>
+                    // Remplace la cellule du select par celle-ci
+                    <td>
+                        <select class="form-select form-select-sm mb-1" onchange="modifierStatut(${sig.id}, this.value)">
+                        <option value="NOUVEAU" ${statutActuel === 'NOUVEAU' ? 'selected' : ''}>🟡 Nouveau</option>
+                        <option value="EN COURS" ${statutActuel === 'EN COURS' ? 'selected' : ''}>🔵 En cours</option>
+                        <option value="TERMINÉ" ${statutActuel === 'TERMINÉ' ? 'selected' : ''}>🟢 Terminé</option>
+                        </select>
+                        <input type="text" class="form-control form-control-sm"
+                          placeholder="Note technique..."
+                          value="${sig.commentaireAdmin || ''}"
+                          onchange="modifierCommentaire(${sig.id}, this.value)">
+                    </td>
+                    <td class="text-center">
+                        <button class="btn btn-sm btn-outline-danger" onclick="supprimer(${sig.id})">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </td>
+                </tr>
+            `;
+        });
+    }
+
+    function calculerStats(data) {
+        const types = {};
+        const stats = { "NOUVEAU": 0, "EN COURS": 0, "TERMINÉ": 0 };
+
+        data.forEach(sig => {
+            // Stats par type
+            const t = sig.typeProbleme || "AUTRE";
+            types[t] = (types[t] || 0) + 1;
+            // Stats par statut
+            const s = (sig.statut || "NOUVEAU").toUpperCase();
+            if(stats.hasOwnProperty(s)) stats[s]++;
+        });
+
+        // Mise à jour des cartes
+        document.getElementById('statNouveau').innerText = stats["NOUVEAU"];
+        document.getElementById('statEncours').innerText = stats["EN COURS"];
+        document.getElementById('statTermine').innerText = stats["TERMINÉ"];
+
+        // Graphique Type (Camembert)
+        if(typeChart) typeChart.destroy();
+        typeChart = new Chart(document.getElementById('typeChart'), {
+            type: 'doughnut',
+            data: {
+                labels: Object.keys(types),
+                datasets: [{
+                    data: Object.values(types),
+                    backgroundColor: ['#1b5e20', '#ffc107', '#dc3545', '#0dcaf0', '#6610f2']
+                }]
+            }
+        });
+
+        // Graphique Statut (Barres)
+        if(statusChart) statusChart.destroy();
+        statusChart = new Chart(document.getElementById('statusChart'), {
+            type: 'bar',
+            data: {
+                labels: ['Nouveau', 'En cours', 'Terminé'],
+                datasets: [{
+                    label: 'Signalements',
+                    data: [stats["NOUVEAU"], stats["EN COURS"], stats["TERMINÉ"]],
+                    backgroundColor: ['#ffc107', '#0dcaf0', '#198754']
+                }]
+            },
+            options: { scales: { y: { beginAtZero: true } } }
+        });
+    }
+
+    async function modifierStatut(id, nouveauStatut) {
+        try {
+            const response = await fetch(`${API_URL}/${id}/statut`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ statut: nouveauStatut })
+            });
+            if(response.ok) {
+                chargerSignalements(); // On recharge pour rafraîchir les graphiques
+            }
+        } catch (e) { alert("Erreur de modification"); }
+    }
+
+    async function supprimer(id) {
+        if (!confirm("Supprimer ce signalement ?")) return;
+        try {
+            const response = await fetch(`${API_URL}/${id}`, { method: 'DELETE' });
+            if (response.ok) chargerSignalements();
+        } catch (e) { alert("Erreur de suppression"); }
+    }
+    function exporterEnCSV() {
+    // 1. Récupérer toutes les lignes du tableau affiché
+    const rows = document.querySelectorAll("#signalementsTable tr");
+
+    if (rows.length === 0) {
+        alert("Aucune donnée à exporter.");
+        return;
+    }
+
+    // 2. Préparer l'en-tête (BOM UTF-8 pour gérer les accents sur Excel)
+    let csvContent = "\uFEFF";
+    csvContent += "Date;Etudiant;Num Apogee;Localisation;Type;Statut\n";
+
+    // 3. Parcourir chaque ligne du tableau
+    rows.forEach(row => {
+        const cols = row.querySelectorAll("td");
+
+        const date = cols[0].innerText.trim();
+        // On sépare le nom et l'apogée qui sont dans la même cellule
+        const etudiantInfos = cols[1].innerText.split("\n");
+        const nom = etudiantInfos[0].trim();
+        const apogee = etudiantInfos[1] ? etudiantInfos[1].replace("Apogée: ", "").trim() : "N/A";
+
+        const lieu = cols[2].innerText.trim();
+        const type = cols[3].innerText.trim();
+        // On récupère la valeur sélectionnée dans le menu déroulant
+        const statut = row.querySelector("select").value;
+
+        // On utilise le point-virgule (;) car c'est le standard Excel en français
+        csvContent += `${date};${nom};${apogee};${lieu};${type};${statut}\n`;
+    });
+
+    // 4. Créer le lien de téléchargement
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.setAttribute("href", url);
+    link.setAttribute("download", `Rapport_Signalements_ENSA_${new Date().toLocaleDateString()}.csv`);
+    link.style.visibility = 'hidden';
+
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+async function modifierCommentaire(id, texte) {
+    try {
+        await fetch(`${API_URL}/${id}/commentaire`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ commentaire: texte })
+        });
+        console.log("Commentaire enregistré");
+    } catch (e) {
+        alert("Erreur lors de l'enregistrement de la note");
+    }
+}
+
+    window.onload = chargerSignalements;
+</script>
+</body>
+</html>
